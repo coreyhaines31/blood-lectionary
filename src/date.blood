@@ -1,0 +1,128 @@
+namespace lectionary
+
+/// A calendar date in the Gregorian calendar.
+@derive(Copy, Eq)
+pub struct Date {
+    pub year: u64
+    pub month: u64
+    pub day: u64
+}
+
+/// Text that is not a valid `YYYY-MM-DD` date (or `YYYY-MM` month); `reason` says why.
+pub struct BadDate {
+    pub input: str
+    pub reason: str
+}
+
+impl std.Show for BadDate {
+    fn show(x: BadDate, mut s: str) {
+        s.push("invalid date \"${x.input}\": ${x.reason}")
+    }
+}
+
+/// True when `year` has a February 29 (Gregorian rule).
+pub fn is_leap_year(year: u64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+/// The number of days in `month` (1 to 12) of `year`; 0 for a month outside 1 to 12.
+pub fn days_in_month(year: u64, month: u64) -> u64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if is_leap_year(year) { 29 } else { 28 },
+        _ => 0,
+    }
+}
+
+/// Reads `len` ASCII digits of `s` from `at`, or fails with `reason`.
+priv fn digits(s: str, at: u64, len: u64, input: str, reason: str) -> u64 fails { BadDate } {
+    let n: u64 = 0
+    for i in at..at + len {
+        let c = s.byte(i)
+        if c < '0' || c > '9' {
+            fail BadDate { input: input.clone(), reason: reason.clone() }
+        }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    n
+}
+
+/// Checks year and month ranges shared by dates and months.
+priv fn check_year_month(input: str, year: u64, month: u64) fails { BadDate } {
+    if year == 0 {
+        fail BadDate { input: input.clone(), reason: "the year must be from 0001 to 9999" }
+    }
+    if month == 0 || month > 12 {
+        fail BadDate { input: input.clone(), reason: "the month must be from 01 to 12" }
+    }
+}
+
+/// Parses `YYYY-MM-DD`, such as `2026-12-25`. February 29 is accepted only in a leap year.
+pub fn Date.parse(text: str) -> Date fails { BadDate } {
+    let s = text.trim()
+    if s.len() != 10 || s.byte(4) != '-' || s.byte(7) != '-' {
+        fail BadDate { input: text.clone(), reason: "expected YYYY-MM-DD, such as 2026-12-25" }
+    }
+    let year = digits(s, 0, 4, text, "the year must be four digits")?
+    let month = digits(s, 5, 2, text, "the month must be two digits")?
+    let day = digits(s, 8, 2, text, "the day must be two digits")?
+    check_year_month(text, year, month)?
+    let last = days_in_month(year, month)
+    if day == 0 || day > last {
+        if month == 2 && day == 29 {
+            fail BadDate { input: text.clone(), reason: "$year is not a leap year, so February has 28 days" }
+        }
+        fail BadDate { input: text.clone(), reason: "day $day is outside ${month_name(month)}, which has $last days" }
+    }
+    Date { year, month, day }
+}
+
+/// Parses `YYYY-MM`, such as `2026-12`, into its year and month.
+pub fn parse_month(text: str) -> (u64, u64) fails { BadDate } {
+    let s = text.trim()
+    if s.len() != 7 || s.byte(4) != '-' {
+        fail BadDate { input: text.clone(), reason: "expected YYYY-MM, such as 2026-12" }
+    }
+    let year = digits(s, 0, 4, text, "the year must be four digits")?
+    let month = digits(s, 5, 2, text, "the month must be two digits")?
+    check_year_month(text, year, month)?
+    (year, month)
+}
+
+/// `YYYY-MM-DD`, zero-padded.
+pub fn Date.format(d: Date) -> str {
+    "${pad(d.year, 4)}-${pad(d.month, 2)}-${pad(d.day, 2)}"
+}
+
+/// `n` in decimal, left-padded with zeros to `width` digits.
+priv fn pad(n: u64, width: u64) -> str {
+    let s = "$n"
+    let out = ""
+    loop (i: u64 = s.len()) {
+        if i >= width { break }
+        out.push("0")
+        continue(i + 1)
+    }
+    out.push(s)
+    out
+}
+
+/// The English name of `month` (1 to 12).
+pub fn month_name(month: u64) -> str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "",
+    }
+}
