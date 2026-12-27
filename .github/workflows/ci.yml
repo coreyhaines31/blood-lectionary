@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+
+      - name: Install the pinned Blood toolchain
+        run: |
+          ver=$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' package.blood)
+          test -n "$ver"
+          echo "Blood $ver"
+          curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh" && sh install.sh --version "$ver"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - run: blood --version
+      - run: blood pkg fetch
+      - run: blood check
+
+      - name: Check the embedded table matches data/
+        run: |
+          sh tools/gen-data.sh
+          git diff --exit-code src/table_data.blood
+
+      - run: blood test
+      - run: blood build -o lectionary
+      - name: CLI smoke test
+        run: sh tools/smoke.sh ./lectionary
