@@ -1,0 +1,71 @@
+namespace lectionary.cli
+
+test "parses the documented command lines" {
+    let a = cli.parse<Args>(["--json", "2026-01-06"])?
+    assert a.json
+    assert a.date == .Some("2026-01-06")
+    assert a.month.is_none()
+    let b = cli.parse<Args>(["--month", "2026-12"])?
+    assert !b.json
+    assert b.month == .Some("2026-12")
+    assert (try cli.parse<Args>(["--bogus"])).is_err()
+}
+
+test "prints a date as text" {
+    let text = render(cli.parse<Args>(["2026-12-25"])?)?
+    assert text.starts_with("2026-12-25  Nativity of Christ\nMorning Prayer\n")
+    assert text.contains("  First Lesson:   *Isaiah 9:1-7\n")
+    assert text.contains("  Second Lesson:  *Titus 3:4-8\n")
+    assert text.ends_with("* proper lesson for the holy day\n")
+}
+
+test "prints a date as JSON" {
+    let text = render(cli.parse<Args>(["--json", "2026-01-06"])?)?
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    assert c.field("date")?.as_str()? == "2026-01-06"
+    assert c.field("holy_day")?.as_str()? == "Epiphany"
+    let first = c.field("morning")?.field("first")?
+    assert first.field("reference")?.as_str()? == "Isaiah 60"
+    assert first.field("proper")?.as_bool()?
+    let p = c.field("evening")?.field("second")?.field("passages")?.index(0)?
+    assert p.field("book")?.as_str()? == "John"
+    assert p.field("end_verse")?.as_u64()? == 11
+}
+
+test "prints an ordinary day's holy_day and open end as null" {
+    let text = render(cli.parse<Args>(["--json", "2026-01-03"])?)?
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    c.field("holy_day")?.as_null()?
+    c.field("morning")?.field("first")?.field("passages")?.index(0)?.field("end_verse")?.as_null()?
+}
+
+test "prints a month" {
+    let text = render(cli.parse<Args>(["--month", "2028-02"])?)?
+    assert text.starts_with("2028-02-01\n  Morning: Genesis 46:26-47:12 | Matthew 18:1-20\n")
+    assert text.contains("2028-02-29\n  Morning: Leviticus 19:1-18 | Matthew 7\n")
+    let json = render(cli.parse<Args>(["--json", "--month", "2026-12"])?)?
+    let c = std.json.Cursor.new(std.bytes.of_str(json))
+    assert c.field("month")?.as_str()? == "2026-12"
+    assert c.field("days")?.index(30)?.field("date")?.as_str()? == "2026-12-31"
+}
+
+/// How `render` treats `args`: "ok", or which refusal it raises ("date" or "args").
+priv fn outcome(args: Vec<str>) -> str fails { cli.Usage } {
+    let a = cli.parse<Args>(args)?
+    try {
+        let _ = render(a)?
+        "ok"
+    } catch {
+        lectionary.BadDate { .. } => "date",
+        BadArgs { .. } => "args",
+    }
+}
+
+test "refuses bad input" {
+    assert outcome(["2026-12-25"])? == "ok"
+    assert outcome(["2026-02-29"])? == "date"
+    assert outcome(["not-a-date"])? == "date"
+    assert outcome(["--month", "2026-1"])? == "date"
+    assert outcome([])? == "args"
+    assert outcome(["--month", "2026-12", "2026-12-25"])? == "args"
+}
