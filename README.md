@@ -1,8 +1,8 @@
 # blood-lectionary
 
-A [Blood](https://github.com/anomalyco/blood) library and CLI that return the Bible lessons the
-1662 Book of Common Prayer appoints for Morning and Evening Prayer on a given date. It returns
-references only, such as `Isaiah 9:1-7`, never Bible text.
+A [Blood](https://github.com/anomalyco/blood) library and CLI that return the Bible lessons appointed
+for Morning and Evening Prayer on a given date by the **1871 revision of the 1662 Book of Common
+Prayer Table of Lessons**. It returns references only, such as `Isaiah 9:1-7`, never Bible text.
 
 ```text
 $ lectionary 2026-12-25
