@@ -3,4 +3,5 @@ Package {
     version: "0.1.0"
     entry: "lectionary.cli.main"
     toolchain: "0.0.24"
+    caps: [.Env, .Stdio]
 }
