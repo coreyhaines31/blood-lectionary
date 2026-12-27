@@ -1,0 +1,170 @@
+namespace lectionary
+
+/// A continuous run of verses in one book, such as Genesis 1:20-2:3.
+///
+/// Verses are inclusive. `end_verse` is `.None` (JSON `null`) when the passage runs to the end
+/// of `end_chapter`, which is how the table writes it ("Genesis 17:9-end"); the library has no
+/// verse counts.
+@derive(std.Json, Eq)
+pub struct Passage {
+    pub book: str
+    pub start_chapter: u64
+    pub start_verse: u64
+    pub end_chapter: u64
+    pub end_verse: Option<u64>
+}
+
+/// A reference that `parse_reference` cannot read; `reason` says why.
+pub struct BadReference {
+    pub input: str
+    pub reason: str
+}
+
+impl std.Show for BadReference {
+    fn show(x: BadReference, mut s: str) {
+        s.push("invalid reference \"${x.input}\": ${x.reason}")
+    }
+}
+
+/// Books that have one chapter; the table names them without a chapter, as "Jude".
+priv fn single_chapter(book: str) -> bool {
+    book == "Obadiah" || book == "Philemon" || book == "2 John" || book == "3 John" || book == "Jude"
+}
+
+/// True when the passage is whole chapters, from verse 1 to the end of a chapter.
+pub fn Passage.whole_chapters(p: Passage) -> bool {
+    p.start_verse == 1 && p.end_verse.is_none()
+}
+
+/// The passage as readable text: "Isaiah 60", "Job 25-26", "Genesis 17:9-end",
+/// "Genesis 1:1-19", "Genesis 1:20-2:3", "Malachi 3:13-4:end", "2 Corinthians 7:1" or "Jude".
+pub fn Passage.format(p: Passage) -> str {
+    let b = p.book.clone()
+    let one_chapter = p.start_chapter == p.end_chapter
+    if p.whole_chapters() {
+        if one_chapter {
+            if single_chapter(b) && p.start_chapter == 1 {
+                return b
+            }
+            return "$b ${p.start_chapter}"
+        }
+        return "$b ${p.start_chapter}-${p.end_chapter}"
+    }
+    let start = "${p.start_chapter}:${p.start_verse}"
+    let .Some(v2) = p.end_verse else {
+        if one_chapter {
+            return "$b $start-end"
+        }
+        return "$b $start-${p.end_chapter}:end"
+    }
+    if one_chapter {
+        if p.start_verse == v2 {
+            return "$b $start"
+        }
+        return "$b $start-$v2"
+    }
+    "$b $start-${p.end_chapter}:$v2"
+}
+
+/// Passages joined with "; ", the same text `parse_reference` reads.
+pub fn format_reference(passages: Vec<Passage>) -> str {
+    let parts: Vec<str> = []
+    for p in passages {
+        parts.push(p.format())
+    }
+    std.text.join(parts, "; ")
+}
+
+/// Reads an unsigned decimal number that fills `s`, or fails.
+priv fn number(s: str, input: str) -> u64 fails { BadReference } {
+    if s.is_empty() {
+        fail BadReference { input: input.clone(), reason: "expected a number" }
+    }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' {
+            fail BadReference { input: input.clone(), reason: "\"$s\" is not a number" }
+        }
+    }
+    let n = std.num.parse_u64(s) catch {
+        _ => { fail BadReference { input: input.clone(), reason: "\"$s\" is too large" } },
+    }
+    if n == 0 {
+        fail BadReference { input: input.clone(), reason: "chapters and verses start at 1" }
+    }
+    n
+}
+
+/// A chapter, or a chapter and verse ("3" or "3:20"); verse 0 means none was given.
+priv fn chapter_verse(s: str, input: str) -> (u64, u64) fails { BadReference } {
+    let parts = s.split(":")
+    if parts.len() == 1 {
+        return (number(parts[0], input)?, 0)
+    }
+    if parts.len() != 2 {
+        fail BadReference { input: input.clone(), reason: "\"$s\" has more than one ':'" }
+    }
+    (number(parts[0], input)?, number(parts[1], input)?)
+}
+
+/// Parses one passage, such as "Genesis 1:20-2:3" or "Jude".
+pub fn parse_passage(text: str) -> Passage fails { BadReference } {
+    let s = text.trim()
+    let cut = s.rfind(" ") ?? s.len()
+    let tail = if cut < s.len() { s[cut + 1..].clone() } else { "" }
+    if tail.is_empty() || tail.byte(0) < '0' || tail.byte(0) > '9' {
+        // A whole one-chapter book: "Jude", "2 John".
+        if !single_chapter(s) {
+            fail BadReference { input: text.clone(), reason: "expected a book followed by a chapter" }
+        }
+        return Passage { book: s.clone(), start_chapter: 1, start_verse: 1, end_chapter: 1, end_verse: .None }
+    }
+    let book = s[..cut].trim()
+    if book.is_empty() {
+        fail BadReference { input: text.clone(), reason: "missing the book name" }
+    }
+    let range = tail.split("-")
+    if range.len() > 2 {
+        fail BadReference { input: text.clone(), reason: "more than one '-'" }
+    }
+    let (c1, v1) = chapter_verse(range[0], text)?
+    if range.len() == 1 {
+        // "3" is the whole chapter, "7:1" a single verse.
+        if v1 == 0 {
+            return Passage { book, start_chapter: c1, start_verse: 1, end_chapter: c1, end_verse: .None }
+        }
+        return Passage { book, start_chapter: c1, start_verse: v1, end_chapter: c1, end_verse: .Some(v1) }
+    }
+    let right = range[1]
+    let p = if v1 == 0 {
+        // "25-26": whole chapters.
+        let c2 = number(right, text)?
+        Passage { book, start_chapter: c1, start_verse: 1, end_chapter: c2, end_verse: .None }
+    } else if right == "end" {
+        Passage { book, start_chapter: c1, start_verse: v1, end_chapter: c1, end_verse: .None }
+    } else if right.contains(":") {
+        let parts = right.split(":")
+        if parts.len() != 2 {
+            fail BadReference { input: text.clone(), reason: "\"$right\" has more than one ':'" }
+        }
+        let c2 = number(parts[0], text)?
+        let v2: Option<u64> = if parts[1] == "end" { .None } else { .Some(number(parts[1], text)?) }
+        Passage { book, start_chapter: c1, start_verse: v1, end_chapter: c2, end_verse: v2 }
+    } else {
+        Passage { book, start_chapter: c1, start_verse: v1, end_chapter: c1, end_verse: .Some(number(right, text)?) }
+    }
+    let backwards = if p.end_verse is .Some(v2) { p.end_chapter == p.start_chapter && v2 < p.start_verse } else { false }
+    if p.end_chapter < p.start_chapter || backwards {
+        fail BadReference { input: text.clone(), reason: "the passage ends before it starts" }
+    }
+    p
+}
+
+/// Parses passages joined with "; ", such as "Ezra 1; Ezra 3".
+pub fn parse_reference(text: str) -> Vec<Passage> fails { BadReference } {
+    let out: Vec<Passage> = []
+    for part in text.split(";") {
+        out.push(parse_passage(part)?)
+    }
+    out
+}

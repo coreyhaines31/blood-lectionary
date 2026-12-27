@@ -1,0 +1,118 @@
+namespace lectionary.cli
+
+/// Print the Morning and Evening Prayer lessons appointed for a date (references only).
+@derive(cli.Command)
+@cli.Command(
+    name: "lectionary",
+    version: "0.1.0",
+    after_help: "Examples:\n  lectionary 2026-12-25\n  lectionary --json 2026-01-06\n  lectionary --month 2026-12\n\nThe table is the 1871 Table of Lessons printed in the Calendar of the 1662 Book of\nCommon Prayer, not the Revised Common Lectionary. It covers fixed dates and the proper\nlessons of fixed holy days; Sundays and moveable feasts have their own lessons, which this\ntool does not compute. Lessons marked * are proper lessons for the day's holy day.\nExit status: 0 on success, 2 on bad input."
+)
+pub struct Args {
+    @cli.Command(help: "Print JSON instead of text")
+    json: bool,
+    @cli.Command(value_name: "YYYY-MM", help: "List every day of a month instead of one date")
+    month: Option<str>,
+    @cli.Command(positional: true, value_name: "YYYY-MM-DD", help: "The date to look up")
+    date: Option<str>,
+}
+
+/// The JSON for `--month`.
+@derive(std.Json)
+pub struct MonthReadings {
+    pub month: str
+    pub days: Vec<lectionary.Readings>
+}
+
+/// A command line that names neither or both of a date and `--month`.
+pub struct BadArgs {
+    pub reason: str
+}
+
+/// A lesson for text output: its reference, with `*` in front when it is proper.
+priv fn mark(l: lectionary.Lesson) -> str {
+    if l.proper { "*${l.reference}" } else { l.reference.clone() }
+}
+
+/// The text for one date, as `lectionary 2026-12-25` prints it.
+pub fn format_day(r: lectionary.Readings) -> str {
+    let out = r.date.clone()
+    if r.holy_day is .Some(h) {
+        out.push("  $h")
+    }
+    out.push("\nMorning Prayer\n")
+    out.push("  First Lesson:   ${mark(r.morning.first)}\n")
+    out.push("  Second Lesson:  ${mark(r.morning.second)}\n")
+    out.push("Evening Prayer\n")
+    out.push("  First Lesson:   ${mark(r.evening.first)}\n")
+    out.push("  Second Lesson:  ${mark(r.evening.second)}\n")
+    if r.morning.first.proper || r.morning.second.proper || r.evening.first.proper || r.evening.second.proper {
+        out.push("* proper lesson for the holy day\n")
+    }
+    out
+}
+
+/// The text for a month, one block per day, as `lectionary --month 2026-12` prints it.
+pub fn format_month(days: Vec<lectionary.Readings>) -> str {
+    let out = ""
+    let any_proper = false
+    for r in days {
+        out.push(r.date)
+        if r.holy_day is .Some(h) {
+            out.push("  $h")
+            any_proper = true
+        }
+        out.push("\n  Morning: ${mark(r.morning.first)} | ${mark(r.morning.second)}\n")
+        out.push("  Evening: ${mark(r.evening.first)} | ${mark(r.evening.second)}\n")
+    }
+    if any_proper {
+        out.push("* proper lesson for the holy day\n")
+    }
+    out
+}
+
+/// What the program prints for parsed arguments, or why they are refused.
+pub fn render(a: Args) -> str fails { lectionary.BadDate, BadArgs } {
+    if a.month is .Some(m) {
+        if a.date.is_some() {
+            fail BadArgs { reason: "give either a date or --month, not both" }
+        }
+        let days = lectionary.lookup_month(m)?
+        if a.json {
+            return std.json.encode(MonthReadings { month: m.trim(), days })
+        }
+        return format_month(days)
+    }
+    let .Some(d) = a.date else {
+        fail BadArgs { reason: "missing a date (YYYY-MM-DD) or --month YYYY-MM; try --help" }
+    }
+    let r = lectionary.lookup(d)?
+    if a.json {
+        return std.json.encode(r)
+    }
+    format_day(r)
+}
+
+/// The program entry: parse argv, print the lessons, or report the problem.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    try {
+        let a = cli.parse<Args>(std.os.args())?
+        let json = a.json
+        let text = render(a)?
+        std.sys.Stdio.write_out(text)?
+        if json {
+            std.sys.Stdio.write_out("\n")?
+        }
+        0
+    } catch {
+        lectionary.BadDate { input, reason } => {
+            std.sys.Stdio.eprintln("lectionary: invalid date \"$input\": $reason")
+            2
+        },
+        BadArgs { reason } => {
+            std.sys.Stdio.eprintln("lectionary: $reason")
+            2
+        },
+        std.sys.IoError { .. } => 1,
+        u => cli.report(u),
+    }
+}

@@ -1,0 +1,120 @@
+namespace lectionary
+
+/// Asserts one lesson's reference and whether it is proper.
+priv fn check_lesson(l: Lesson, reference: str, proper: bool) {
+    assert l.reference == reference
+    assert l.proper == proper
+    assert l.passages.len() > 0
+}
+
+/// Asserts all four lessons of `r`; `p` says which are proper (morning 1, 2, evening 1, 2).
+priv fn check_readings(r: Readings, mp1: str, mp2: str, ep1: str, ep2: str, p: [bool; 4]) {
+    check_lesson(r.morning.first, mp1, p[0])
+    check_lesson(r.morning.second, mp2, p[1])
+    check_lesson(r.evening.first, ep1, p[2])
+    check_lesson(r.evening.second, ep2, p[3])
+}
+
+test "the table has one well-formed line per day of a leap year" {
+    let lens: [u64; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    let lines = table_lines()
+    assert lines.len() == 366
+    let i: u64 = 0
+    let holy_days: u64 = 0
+    for m in 0..12 {
+        for d in 1..=lens[m] {
+            let f = lines[i].split("\t")
+            assert f.len() == 6
+            let mm = if m + 1 < 10 { "0${m + 1}" } else { "${m + 1}" }
+            let dd = if d < 10 { "0$d" } else { "$d" }
+            assert f[0] == "$mm-$dd"
+            if !f[1].is_empty() {
+                holy_days += 1
+            }
+            for k in 2..6 {
+                // Only a holy day has proper lessons, and every cell round-trips.
+                let cell = f[k].clone()
+                let proper = cell.starts_with("*")
+                assert !proper || !f[1].is_empty()
+                let reference: str = if proper { cell[1..].clone() } else { cell }
+                assert format_reference(parse_reference(reference)?) == reference
+            }
+            i += 1
+        }
+    }
+    assert holy_days == 24
+}
+
+test "January 1 has the Circumcision's proper lessons" {
+    let r = lookup("2026-01-01")?
+    assert r.date == "2026-01-01"
+    assert r.holy_day == .Some("Circumcision")
+    check_readings(r, "Genesis 17:9-end", "Romans 2:17-end", "Deuteronomy 10:12-end", "Colossians 2:8-17", [true, true, true, true])
+}
+
+test "January 2 turns the table's exclusive 'to v. 20' into 1:1-19" {
+    let r = lookup("2026-01-02")?
+    assert r.holy_day.is_none()
+    check_readings(r, "Genesis 1:1-19", "Matthew 1:18-end", "Genesis 1:20-2:3", "Acts 1", [false, false, false, false])
+    assert r.morning.first.passages[0].end_verse == .Some(19)
+}
+
+test "January 6 has the Epiphany's proper lessons" {
+    let r = lookup("2026-01-06")?
+    assert r.holy_day == .Some("Epiphany")
+    check_readings(r, "Isaiah 60", "Luke 3:15-22", "Isaiah 49:13-23", "John 2:1-11", [true, true, true, true])
+}
+
+test "December 25 has Christmas Day's proper lessons" {
+    let r = lookup("2026-12-25")?
+    assert r.holy_day == .Some("Nativity of Christ")
+    check_readings(r, "Isaiah 9:1-7", "Luke 2:1-14", "Isaiah 7:10-16", "Titus 3:4-8", [true, true, true, true])
+}
+
+test "February 29 has its own lessons in a leap year" {
+    let r = lookup("2028-02-29")?
+    assert r.holy_day.is_none()
+    check_readings(r, "Leviticus 19:1-18", "Matthew 7", "Leviticus 19:30-20:8", "Romans 12", [false, false, false, false])
+    assert (try lookup("2026-02-29")).is_err()
+}
+
+test "a holy day with only proper first lessons keeps the daily second lessons" {
+    let r = lookup("2026-02-24")?
+    assert r.holy_day == .Some("St. Matthias")
+    check_readings(r, "1 Samuel 2:27-35", "Mark 1:21-end", "Isaiah 22:15-end", "Romans 8:1-17", [true, false, true, false])
+}
+
+test "a lesson can join passages that are not contiguous" {
+    let r = lookup("2026-06-17")?
+    assert r.evening.first.reference == "Ezra 1; Ezra 3"
+    assert r.evening.first.passages.len() == 2
+}
+
+test "March 1 is the same in leap and common years" {
+    let common = lookup("2026-03-01")?
+    let leap = lookup("2028-03-01")?
+    assert common.morning.first.reference == "Leviticus 25:1-17"
+    assert leap.morning.first.reference == "Leviticus 25:1-17"
+    assert common.evening.second.reference == "Romans 11:1-24"
+}
+
+test "December 31 is the last line" {
+    let r = lookup("2026-12-31")?
+    check_readings(r, "Isaiah 65:8-end", "Revelation 21:15-22:5", "Isaiah 66", "Revelation 22:6-end", [false, false, false, false])
+}
+
+test "a month lists each day in order" {
+    let feb = for_month(2026, 2)?
+    assert feb.len() == 28
+    assert feb[0].date == "2026-02-01"
+    assert feb[27].date == "2026-02-28"
+    assert feb[27].morning.first.reference == "Leviticus 14:1-22"
+    let leap = lookup_month("2028-02")?
+    assert leap.len() == 29
+    assert leap[28].morning.second.reference == "Matthew 7"
+    let dec = lookup_month("2026-12")?
+    assert dec.len() == 31
+    assert dec[24].holy_day == .Some("Nativity of Christ")
+    assert (try lookup_month("2026-13")).is_err()
+    assert (try for_month(2026, 0)).is_err()
+}

@@ -1,0 +1,93 @@
+namespace lectionary
+
+/// One appointed lesson, as a reference only.
+@derive(std.Json)
+pub struct Lesson {
+    /// Readable reference, such as "Genesis 1:20-2:3" or "Ezra 1; Ezra 3".
+    pub reference: str
+    /// True when this is a proper lesson for the day's holy day rather than the daily course.
+    pub proper: bool
+    /// The reference split into passages.
+    pub passages: Vec<Passage>
+}
+
+/// The first and second lessons at one service.
+@derive(std.Json)
+pub struct Office {
+    pub first: Lesson
+    pub second: Lesson
+}
+
+/// The lessons the calendar appoints for one date.
+@derive(std.Json)
+pub struct Readings {
+    /// The date as `YYYY-MM-DD`.
+    pub date: str
+    /// The fixed holy day on this date, such as "Epiphany", when the table has one.
+    pub holy_day: Option<str>
+    pub morning: Office
+    pub evening: Office
+}
+
+/// The index of each month's first day in the 366-line table, which always has February 29.
+const MONTH_START: [u64; 12] = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
+
+/// The table's 366 lines, January 1 first.
+priv fn table_lines() -> Vec<str> {
+    TABLE.lines()
+}
+
+/// Builds a lesson from one table cell; a leading `*` marks a proper lesson. The reference text
+/// is rebuilt from the parsed passages, so the two always agree (a test checks every cell
+/// parses, so the raw-text fallback is never taken).
+priv fn lesson(cell: str) -> Lesson {
+    let proper = cell.starts_with("*")
+    let raw: str = if proper { cell[1..].clone() } else { cell.clone() }
+    let passages = parse_reference(raw) ?? []
+    let reference = if passages.is_empty() { raw } else { format_reference(passages) }
+    Lesson { reference, proper, passages }
+}
+
+/// Builds the readings for `d` from its table line.
+priv fn readings_from(d: Date, line: str) -> Readings {
+    let f = line.split("\t")
+    let holy = f[1].clone()
+    Readings {
+        date: d.format(),
+        holy_day: if holy.is_empty() { .None } else { .Some(holy) },
+        morning: Office { first: lesson(f[2]), second: lesson(f[3]) },
+        evening: Office { first: lesson(f[4]), second: lesson(f[5]) },
+    }
+}
+
+/// The lessons for `d`. February 29 has its own lessons in the table, so a leap day gets them;
+/// `Date.parse` refuses February 29 in other years.
+pub fn for_date(d: Date) -> Readings {
+    let lines = table_lines()
+    readings_from(d, lines[MONTH_START[d.month - 1] + d.day - 1])
+}
+
+/// The lessons for a `YYYY-MM-DD` date, such as `2026-12-25`.
+pub fn lookup(text: str) -> Readings fails { BadDate } {
+    for_date(Date.parse(text)?)
+}
+
+/// The lessons for every day of `month` in `year`, first day first (28 or 29 days in February).
+pub fn for_month(year: u64, month: u64) -> Vec<Readings> fails { BadDate } {
+    if year == 0 || year > 9999 || month == 0 || month > 12 {
+        fail BadDate { input: "$year-$month", reason: "the year must be 1 to 9999 and the month 1 to 12" }
+    }
+    let lines = table_lines()
+    let out: Vec<Readings> = []
+    for day in 1..=days_in_month(year, month) {
+        let d = Date { year, month, day }
+        out.push(readings_from(d, lines[MONTH_START[month - 1] + day - 1]))
+    }
+    out
+}
+
+/// The lessons for every day of a `YYYY-MM` month, such as `2026-12`.
+pub fn lookup_month(text: str) -> Vec<Readings> fails { BadDate } {
+    let (year, month) = parse_month(text)?
+    for_month(year, month)?
+}
